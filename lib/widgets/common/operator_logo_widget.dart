@@ -31,7 +31,36 @@ class OperatorLogoWidget extends StatelessWidget {
         return _buildAirtelLogo();
       case NetworkIconType.wifi:
         return _buildWifiLogo();
+      case NetworkIconType.pubg:
+        return _buildPubgLogo();
     }
+  }
+
+  Widget _buildPubgLogo() {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const RadialGradient(
+          colors: [
+            Color(0xFF78350F),
+            Color(0xFF292524),
+            Color(0xFF09090B),
+          ],
+        ),
+        border: Border.all(
+          color: const Color(0xFFF59E0B),
+          width: 1.5,
+        ),
+      ),
+      child: Center(
+        child: CustomPaint(
+          size: Size(size * 0.72, size * 0.72),
+          painter: _PubgHelmetPainter(),
+        ),
+      ),
+    );
   }
 
   Widget _buildMobilyLogo() {
@@ -250,4 +279,48 @@ class OperatorLogoWidget extends StatelessWidget {
       ),
     );
   }
+}
+
+class _PubgHelmetPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    final helmetPaint = Paint()
+      ..color = const Color(0xFFFBBF24)
+      ..style = PaintingStyle.fill;
+
+    // Classic Spetsnaz Level-3 PUBG helmet silhouette
+    final dome = Path()
+      ..moveTo(w * 0.14, h * 0.62)
+      ..quadraticBezierTo(w * 0.14, h * 0.10, w * 0.50, h * 0.10)
+      ..quadraticBezierTo(w * 0.86, h * 0.10, w * 0.86, h * 0.62)
+      ..lineTo(w * 0.82, h * 0.86)
+      ..lineTo(w * 0.18, h * 0.86)
+      ..close();
+    canvas.drawPath(dome, helmetPaint);
+
+    // Visor slit
+    final visorPaint = Paint()
+      ..color = const Color(0xFF09090B)
+      ..style = PaintingStyle.fill;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.25, h * 0.44, w * 0.50, h * 0.14),
+        Radius.circular(w * 0.04),
+      ),
+      visorPaint,
+    );
+
+    // Vertical armor plate bridge
+    final bridgePaint = Paint()
+      ..color = const Color(0xFFD97706)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * 0.06;
+    canvas.drawLine(Offset(w * 0.50, h * 0.14), Offset(w * 0.50, h * 0.43), bridgePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

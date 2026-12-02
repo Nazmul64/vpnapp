@@ -1,0 +1,4 @@
+-keep class go.** { *; }
+-keep class libv2ray.** { *; }
+-keep class com.jcraft.jsch.** { *; }
+-dontwarn com.jcraft.jsch.**

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_typography.dart';
 import '../../models/network_payload.dart';
+import '../../providers/config_provider.dart';
 import '../../providers/vpn_provider.dart';
+import '../../services/vpn_platform_service.dart';
 import '../common/operator_logo_widget.dart';
 
 class NetworkSelectionModal extends StatefulWidget {
@@ -26,28 +28,72 @@ class _NetworkSelectionModalState extends State<NetworkSelectionModal> {
   final TextEditingController _searchController = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadNetworkData();
+    });
+  }
+
+  Future<void> _loadNetworkData() async {
+    try {
+      final simInfo = await VpnPlatformService.getDetailedSimInfo();
+      final country = (simInfo['sim_country_iso'] ?? simInfo['network_country_iso'] ?? 'BD').toString().toUpperCase();
+      final operator = (simInfo['sim_operator_name'] ?? simInfo['network_operator_name'] ?? '').toString();
+      final mcc = simInfo['mcc']?.toString();
+      final mnc = simInfo['mnc']?.toString();
+
+      if (mounted) {
+        final configProvider = context.read<ConfigProvider>();
+        await configProvider.refreshGlobalNetworks(
+          country: country,
+          operator: operator,
+          mcc: mcc,
+          mnc: mnc,
+        );
+      }
+    } catch (_) {}
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
   }
 
-  String _extractCountryCode(String networkString) {
-    final match = RegExp(r'\[([A-Z]{2})\]').firstMatch(networkString);
-    return match != null ? match.group(1)! : 'BD';
-  }
-
   @override
   Widget build(BuildContext context) {
     final vpnProvider = context.watch<VpnProvider>();
-    final allPayloads = NetworkPayload.allPayloads;
-    final userCountryCode = _extractCountryCode(vpnProvider.currentNetwork);
+    final configProvider = context.watch<ConfigProvider>();
 
-    final filteredList = allPayloads.where((item) {
-      if (!_showAllNetworks) {
-        final matchesCountry = item.countryCode == userCountryCode ||
-            (userCountryCode == 'BD' && item.isLocal && item.countryCode == 'BD');
-        if (!matchesCountry) return false;
+    // Dynamic payloads selection
+    List<NetworkPayload> sourceList;
+    if (!_showAllNetworks) {
+      // Local Networks Tab
+      if (configProvider.localPayloads.isNotEmpty) {
+        sourceList = configProvider.localPayloads;
+      } else {
+        // Fallback to dynamic payloads or allPayloads filtered by detected country
+        final currentNet = vpnProvider.currentNetwork;
+        final ccMatch = RegExp(r'\[([A-Za-z]{2,4})\]').firstMatch(currentNet);
+        final detectedCountry = ccMatch != null ? ccMatch.group(1)!.toUpperCase() : 'BD';
+        final fallbackAll = configProvider.dynamicPayloads.isNotEmpty
+            ? configProvider.dynamicPayloads
+            : NetworkPayload.allPayloads;
+        sourceList = fallbackAll.where((p) => p.isLocal || p.countryCode == detectedCountry || p.countryCode == 'GLOBAL').toList();
       }
+    } else {
+      // All Networks Tab
+      if (configProvider.allPayloads.isNotEmpty) {
+        sourceList = configProvider.allPayloads;
+      } else {
+        sourceList = configProvider.dynamicPayloads.isNotEmpty
+            ? configProvider.dynamicPayloads
+            : NetworkPayload.allPayloads;
+      }
+    }
+
+    final filteredList = sourceList.where((item) {
       if (_searchQuery.trim().isEmpty) return true;
       final q = _searchQuery.toLowerCase();
       return item.name.toLowerCase().contains(q) ||
@@ -245,9 +291,7 @@ class _NetworkSelectionModalState extends State<NetworkSelectionModal> {
                         color: isSelected ? const Color(0xFFF1F8E9) : Colors.white,
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: isSelected
-                              ? const Color(0xFF43A047)
-                              : const Color(0xFFE0E0E0),
+                          color: const Color(0xFF43A047),
                           width: isSelected ? 1.5 : 1.0,
                         ),
                       ),

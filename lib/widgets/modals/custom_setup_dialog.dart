@@ -40,13 +40,17 @@ class _CustomSetupDialogState extends State<CustomSetupDialog> {
   bool _testSuccess = false;
 
   final List<Map<String, String>> _protocolOptions = const [
-    {'value': 'http_direct', 'label': 'HTTP > DIRECT', 'badge': 'DIRECT'},
-    {'value': 'http_proxy', 'label': 'HTTP > PROXY', 'badge': 'PROXY'},
-    {'value': 'openvpn_ws', 'label': 'OpenVPN > WebSocket', 'badge': 'OVPN WS'},
+    {'value': 'v2ray_vless', 'label': 'V2Ray > VLESS TLS', 'badge': 'VLESS'},
+    {'value': 'v2ray_vmess', 'label': 'V2Ray > VMess WS', 'badge': 'VMESS'},
+    {'value': 'wireguard', 'label': 'WireGuard > UDP 51820', 'badge': 'WG'},
+    {'value': 'slowdns', 'label': 'SlowDNS > dnstt Tunnel', 'badge': 'DNS'},
+    {'value': 'openvpn_direct', 'label': 'OpenVPN > DIRECT (1194)', 'badge': 'OVPN3'},
+    {'value': 'openvpn_ws', 'label': 'OpenVPN > WebSocket (80)', 'badge': 'OVPN WS'},
     {'value': 'ssh_ws', 'label': 'SSH > WebSocket', 'badge': 'SSH WS'},
     {'value': 'ssl_ws', 'label': 'SSL > WebSocket', 'badge': 'SSL WS'},
     {'value': 'ssl_direct', 'label': 'SSL/TLS > DIRECT', 'badge': 'SSL'},
-    {'value': 'openvpn_direct', 'label': 'OpenVPN > DIRECT', 'badge': 'OVPN'},
+    {'value': 'http_direct', 'label': 'HTTP > DIRECT', 'badge': 'DIRECT'},
+    {'value': 'http_proxy', 'label': 'HTTP > PROXY', 'badge': 'PROXY'},
   ];
 
   final List<Map<String, String>> _dnsModeOptions = const [

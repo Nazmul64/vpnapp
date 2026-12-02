@@ -3,90 +3,61 @@ import 'package:flutter/material.dart';
 class MkLogoWidget extends StatelessWidget {
   final double size;
   final bool withGlow;
+  final BorderRadius? borderRadius;
 
   const MkLogoWidget({
     super.key,
     this.size = 40,
     this.withGlow = false,
+    this.borderRadius,
   });
 
   @override
   Widget build(BuildContext context) {
+    final radius = borderRadius ?? BorderRadius.circular(size * 0.22);
+
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: const RadialGradient(
-          colors: [
-            Color(0xFF1B3820),
-            Color(0xFF0A140B),
-            Color(0xFF000000),
-          ],
-        ),
-        border: Border.all(
-          color: const Color(0xFF00E676),
-          width: size * 0.045,
-        ),
+        borderRadius: radius,
         boxShadow: withGlow
             ? [
                 BoxShadow(
-                  color: const Color(0xFF00E676).withValues(alpha: 0.5),
-                  blurRadius: size * 0.3,
-                  spreadRadius: 2,
+                  color: const Color(0xFF00E676).withValues(alpha: 0.45),
+                  blurRadius: size * 0.25,
+                  spreadRadius: 1.5,
                 ),
               ]
             : [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.3),
+                  color: Colors.black.withValues(alpha: 0.25),
                   blurRadius: 4,
                   offset: const Offset(0, 2),
                 ),
               ],
       ),
-      child: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              'MK',
-              style: TextStyle(
-                color: const Color(0xFF00E676),
-                fontSize: size * 0.36,
-                fontWeight: FontWeight.w900,
-                fontFamily: 'monospace',
-                letterSpacing: -0.5,
-                height: 1.0,
-                shadows: [
-                  Shadow(
-                    color: const Color(0xFF00E676).withValues(alpha: 0.8),
-                    blurRadius: 6,
-                  ),
-                ],
-              ),
-            ),
-            Container(
-              margin: EdgeInsets.only(top: size * 0.04),
-              padding: EdgeInsets.symmetric(
-                horizontal: size * 0.1,
-                vertical: size * 0.02,
-              ),
-              decoration: BoxDecoration(
-                color: const Color(0xFF004D20),
-                borderRadius: BorderRadius.circular(size * 0.1),
-              ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Image.asset(
+          'assets/images/app_logo.png',
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) {
+            return Container(
+              color: const Color(0xFF0D1B2A),
+              alignment: Alignment.center,
               child: Text(
-                '-VPN-',
+                'MK',
                 style: TextStyle(
-                  color: Colors.white,
-                  fontSize: size * 0.14,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.8,
-                  height: 1.0,
+                  color: const Color(0xFF00E676),
+                  fontSize: size * 0.4,
+                  fontWeight: FontWeight.w900,
                 ),
               ),
-            ),
-          ],
+            );
+          },
         ),
       ),
     );

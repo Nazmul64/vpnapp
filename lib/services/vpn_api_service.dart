@@ -6,9 +6,12 @@ class VpnApiService {
   // Common backend hosts (Primary Live Production API Server & local fallbacks)
   static const List<String> candidateBaseUrls = [
     'https://mktunnelvpn.xyz',   // Official Live Production API Server
+    'http://89.116.28.187:8000', // Contabo VPS Host
+    'http://89.116.28.187',      // Contabo VPS Web Server
+    'http://192.168.0.102:8000', // Local PC Wi-Fi IP (Phone testing)
+    'http://10.0.2.2:8000',      // Android Emulator host loopback
     'http://127.0.0.1:8000',     // Local machine / Desktop / Chrome Web test
     'http://localhost:8000',     // Localhost fallback
-    'http://10.0.2.2:8000',      // Android Emulator host loopback
   ];
 
   static String activeBaseUrl = candidateBaseUrls[0];
@@ -89,11 +92,78 @@ class VpnApiService {
   }
 
   // --- CORE SYSTEM CALLS ---
-  static Future<Map<String, dynamic>?> fetchRemoteConfig() async => get('/api/v1/mobile/config');
+  static Future<Map<String, dynamic>?> initApp() async {
+    return await post('/api/v1/init', {
+      'device_uuid': deviceHwid,
+      'device_model': 'Android Device',
+      'current_config_version': '1.2.93',
+    });
+  }
+
+  static Future<Map<String, dynamic>?> fetchSyncConfig() async => get('/api/v1/config/sync');
+  static Future<Map<String, dynamic>?> fetchRemoteConfig() async => get('/api/v1/config/sync');
+
+  /// Detect Country & Operator based on Telephony Info (SRS 2.2)
+  static Future<Map<String, dynamic>?> detectNetwork({
+    required String countryIso,
+    String? operatorName,
+    String? mcc,
+    String? mnc,
+  }) async {
+    final query = 'country_iso=$countryIso&operator_name=${Uri.encodeComponent(operatorName ?? '')}&mcc=${mcc ?? ''}&mnc=${mnc ?? ''}';
+    return await get('/api/v1/network/detect?$query');
+  }
+
+  /// Get Local Networks for detected Operator & Country (SRS 4.2)
+  static Future<List<Map<String, dynamic>>?> fetchLocalNetworks({
+    required String country,
+    String? operator,
+    String? mcc,
+    String? mnc,
+  }) async {
+    final query = 'country=$country&operator=${Uri.encodeComponent(operator ?? '')}&mcc=${mcc ?? ''}&mnc=${mnc ?? ''}';
+    final res = await get('/api/v1/networks/local?$query');
+    if (res != null && res['networks'] is List) {
+      return List<Map<String, dynamic>>.from(res['networks']);
+    }
+    return null;
+  }
+
+  /// Get All Networks for Country / Global (SRS 4.3)
+  static Future<List<Map<String, dynamic>>?> fetchAllNetworks({String? country}) async {
+    final query = country != null ? '?country=$country' : '';
+    final res = await get('/api/v1/networks/all$query');
+    if (res != null && res['networks'] is List) {
+      return List<Map<String, dynamic>>.from(res['networks']);
+    }
+    return null;
+  }
+
+  /// Get list of supported countries (SRS 2.1)
+  static Future<List<Map<String, dynamic>>?> fetchCountries() async {
+    final res = await get('/api/v1/countries');
+    if (res != null && res['countries'] is List) {
+      return List<Map<String, dynamic>>.from(res['countries']);
+    }
+    return null;
+  }
+
+  /// Add rewarded ad time credit (18,000s / 5 hours) to server database
+  static Future<Map<String, dynamic>?> addRewardAdTime() async {
+    return await post('/api/v1/time/add-reward', {
+      'device_uuid': deviceHwid,
+    });
+  }
   static Future<List<Map<String, dynamic>>?> fetchServers() async {
-    final res = await get('/api/v1/mobile/servers');
-    if (res != null && res['success'] == true && res['servers'] != null) {
-      return List<Map<String, dynamic>>.from(res['servers']);
+    final res = await get('/api/v1/config/sync');
+    if (res != null && res['servers'] != null) {
+      if (res['servers'] is Map && res['servers']['all'] != null) {
+        return List<Map<String, dynamic>>.from(res['servers']['all']);
+      }
+    }
+    final legacy = await get('/api/v1/mobile/servers');
+    if (legacy != null && legacy['success'] == true && legacy['servers'] != null) {
+      return List<Map<String, dynamic>>.from(legacy['servers']);
     }
     return null;
   }
@@ -138,14 +208,16 @@ class VpnApiService {
   /// 3. Redeem Time Voucher (POST /api/v1/voucher/redeem)
   static Future<Map<String, dynamic>?> redeemVoucher(String voucherCode) async {
     return await post('/api/v1/voucher/redeem', {
+      'device_uuid': deviceHwid,
       'hwid': deviceHwid,
       'voucher_code': voucherCode.trim(),
     });
   }
 
-  /// 3. Add Rewarded Ad Time (POST /api/v1/voucher/add-ad-time)
-  static Future<Map<String, dynamic>?> addAdTime({int minutes = 120}) async {
-    return await post('/api/v1/voucher/add-ad-time', {
+  /// 3. Add Rewarded Ad Time (POST /api/v1/time/add-reward)
+  static Future<Map<String, dynamic>?> addAdTime({int minutes = 300}) async {
+    return await post('/api/v1/time/add-reward', {
+      'device_uuid': deviceHwid,
       'hwid': deviceHwid,
       'minutes': minutes,
     });
