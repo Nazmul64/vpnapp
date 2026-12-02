@@ -46,6 +46,8 @@ class MKVpnService : VpnService() {
         const val DEFAULT_UUID = "a8e93f12-4c28-4679-b1d7-2f3b9071c892"
         const val DEFAULT_WS_PATH = "/mktunnel"
         const val DEFAULT_CERT_SHA256 = "bc35c0934ff04a33d0f6a8a0717ee0f6a405caf4f57d80e8539cc2c19bf1f2c2"
+        const val DEFAULT_REALITY_PUB = "9XjbpPU8nX3k5YTlNAzlkeEWy_zElEgE01zmZsLuzBw"
+        const val DEFAULT_REALITY_SID = "6d6b3236"
         const val DEFAULT_SSH_USER = "free_user"
         const val DEFAULT_SSH_PASS = "vpnpass2026"
         const val DEFAULT_WG_SERVER_PUB = "4rCkbTN4+ATnSeyyiYfgRohbwGJrIWZKMvkDPEDR0xo="
@@ -499,21 +501,43 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                     }
                     var chosenConfig: String? = null
 
-                    for (tlsPort in preferredTlsPorts) {
-                        if (probeTlsPort(host, tlsPort, effectiveHost)) {
-                            activeMode = "vless_tls"
-                            Log.i(TAG, "Probed VLESS TLS route $host:$tlsPort (SNI=$effectiveHost) -> OK")
-                            chosenConfig = buildXrayVlessConfigJson(
-                                host = host,
-                                port = tlsPort,
-                                uuid = uuid,
-                                wsPath = wsPath,
-                                sniHost = sni,
-                                useTls = true
-                            )
-                            break
+                    // Worldwide censorship bypass: when no custom SIM-pack SNI is forced,
+                    // prefer VLESS + XTLS-Vision + REALITY on port 443 (indistinguishable from genuine TLS 1.3).
+                    if (sni.isBlank()) {
+                        val realityTargets = listOf("www.samsung.com", "www.microsoft.com")
+                        for (realitySni in realityTargets) {
+                            if (probeTlsPort(host, 443, realitySni)) {
+                                activeMode = "vless_reality"
+                                Log.i(TAG, "Probed VLESS REALITY Vision $host:443 (SNI=$realitySni) -> OK")
+                                chosenConfig = buildXrayVlessRealityConfigJson(
+                                    host = host,
+                                    port = 443,
+                                    uuid = uuid,
+                                    serverName = realitySni
+                                )
+                                break
+                            }
+                            Log.w(TAG, "REALITY probe failed on $host:443 (SNI=$realitySni)")
                         }
-                        Log.w(TAG, "TLS probe failed on $host:$tlsPort (SNI=$effectiveHost)")
+                    }
+
+                    if (chosenConfig == null) {
+                        for (tlsPort in preferredTlsPorts) {
+                            if (probeTlsPort(host, tlsPort, effectiveHost)) {
+                                activeMode = "vless_tls"
+                                Log.i(TAG, "Probed VLESS TLS route $host:$tlsPort (SNI=$effectiveHost) -> OK")
+                                chosenConfig = buildXrayVlessConfigJson(
+                                    host = host,
+                                    port = tlsPort,
+                                    uuid = uuid,
+                                    wsPath = wsPath,
+                                    sniHost = sni,
+                                    useTls = true
+                                )
+                                break
+                            }
+                            Log.w(TAG, "TLS probe failed on $host:$tlsPort (SNI=$effectiveHost)")
+                        }
                     }
 
                     if (chosenConfig == null && probeWebSocketPort(host, 80, "/vmess", effectiveHost)) {
@@ -566,8 +590,8 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                 try {
                     controller.startLoop(xrayConfigJson, pfd.fd)
                 } catch (e: Exception) {
-                    if (activeMode == "vless_tls") {
-                        Log.w(TAG, "VLESS TLS startLoop failed (${e.message}), trying VMess WS 80...")
+                    if (activeMode == "vless_reality" || activeMode == "vless_tls") {
+                        Log.w(TAG, "$activeMode startLoop failed (${e.message}), trying VMess WS 80...")
                         activeMode = "vmess_ws"
                         val vmessFallback = buildXrayVmessConfigJson(
                             host = host,
@@ -717,6 +741,110 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
             Log.w(TAG, "probeWebSocketPort($host:$port) failed: ${e.message}")
             false
         }
+    }
+
+    private fun buildXrayConfigWithProxy(proxyOutbound: JSONObject): String {
+        val root = JSONObject()
+        root.put("log", JSONObject().put("loglevel", "warning"))
+        root.put("stats", JSONObject())
+        root.put(
+            "policy",
+            JSONObject()
+                .put("levels", JSONObject().put("0", JSONObject().put("statsUserUplink", true).put("statsUserDownlink", true)))
+                .put("system", JSONObject().put("statsOutboundUplink", true).put("statsOutboundDownlink", true))
+        )
+        root.put(
+            "dns",
+            JSONObject().put(
+                "servers",
+                JSONArray().put("1.1.1.1").put("8.8.8.8")
+            )
+        )
+        val tunInbound = JSONObject()
+            .put("tag", "tun-in")
+            .put("protocol", "tun")
+            .put(
+                "settings",
+                JSONObject()
+                    .put("name", "tun0")
+                    .put("mtu", 1360)
+                    .put("userLevel", 0)
+            )
+            .put(
+                "sniffing",
+                JSONObject()
+                    .put("enabled", true)
+                    .put("destOverride", JSONArray().put("http").put("tls").put("quic"))
+                    .put("routeOnly", false)
+            )
+        root.put("inbounds", JSONArray().put(tunInbound))
+
+        val dnsOutbound = JSONObject()
+            .put("tag", "dns-out")
+            .put("protocol", "dns")
+        val directOutbound = JSONObject()
+            .put("tag", "direct")
+            .put("protocol", "freedom")
+        root.put("outbounds", JSONArray().put(proxyOutbound).put(dnsOutbound).put(directOutbound))
+
+        val rules = JSONArray()
+            .put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("inboundTag", JSONArray().put("tun-in"))
+                    .put("port", "53")
+                    .put("outboundTag", "dns-out")
+            )
+            .put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("inboundTag", JSONArray().put("tun-in"))
+                    .put("network", "tcp,udp")
+                    .put("outboundTag", "proxy")
+            )
+        root.put(
+            "routing",
+            JSONObject()
+                .put("domainStrategy", "AsIs")
+                .put("rules", rules)
+        )
+        return root.toString()
+    }
+
+    private fun buildXrayVlessRealityConfigJson(
+        host: String,
+        port: Int,
+        uuid: String,
+        serverName: String
+    ): String {
+        val user = JSONObject()
+            .put("id", uuid)
+            .put("encryption", "none")
+            .put("flow", "xtls-rprx-vision")
+            .put("level", 0)
+        val vnextItem = JSONObject()
+            .put("address", host)
+            .put("port", port)
+            .put("users", JSONArray().put(user))
+        val streamSettings = JSONObject()
+            .put("network", "tcp")
+            .put("security", "reality")
+            .put(
+                "realitySettings",
+                JSONObject()
+                    .put("show", false)
+                    .put("fingerprint", "chrome")
+                    .put("serverName", serverName)
+                    .put("publicKey", DEFAULT_REALITY_PUB)
+                    .put("shortId", DEFAULT_REALITY_SID)
+                    .put("spiderX", "/")
+            )
+        val proxyOutbound = JSONObject()
+            .put("tag", "proxy")
+            .put("protocol", "vless")
+            .put("settings", JSONObject().put("vnext", JSONArray().put(vnextItem)))
+            .put("streamSettings", streamSettings)
+        return buildXrayConfigWithProxy(proxyOutbound)
     }
 
     private fun buildXrayVlessConfigJson(
