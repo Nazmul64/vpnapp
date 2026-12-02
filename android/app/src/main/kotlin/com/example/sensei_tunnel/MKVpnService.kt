@@ -21,9 +21,15 @@ import org.json.JSONObject
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 class MKVpnService : VpnService() {
 
@@ -279,7 +285,7 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                 // Build Android TUN interface
                 val builder = Builder()
                 builder.setSession("MK Tunnel VPN")
-                builder.setMtu(1400)
+                builder.setMtu(1360)
                 builder.addAddress("10.8.0.2", 24)
                 builder.addDnsServer("1.1.1.1")
                 builder.addDnsServer("8.8.8.8")
@@ -446,26 +452,97 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                     sshTunnel = ssh
                     buildXraySocksConfigJson(SshSocksTunnel.LOCAL_SOCKS_PORT)
                 } else if (modeLower.contains("vmess")) {
-                    activeMode = "vmess_ws"
-                    val vmessPort = if (port == 1194 || port == 22 || port == 8443) 80 else port
-                    buildXrayVmessConfigJson(
-                        host = host,
-                        port = vmessPort,
-                        uuid = uuid,
-                        wsPath = "/vmess",
-                        sniHost = sni
-                    )
+                    val vmessHost = effectiveSni(host, sni)
+                    val vmessPort = when {
+                        port == 80 || port == 8080 -> port
+                        probeWebSocketPort(host, 80, "/vmess", vmessHost) -> 80
+                        probeWebSocketPort(host, 8080, "/vmess", vmessHost) -> 8080
+                        else -> 0
+                    }
+                    if (vmessPort != 0) {
+                        activeMode = "vmess_ws"
+                        buildXrayVmessConfigJson(
+                            host = host,
+                            port = vmessPort,
+                            uuid = uuid,
+                            wsPath = "/vmess",
+                            sniHost = sni
+                        )
+                    } else if (probeTlsPort(host, 443, vmessHost)) {
+                        activeMode = "vless_tls"
+                        buildXrayVlessConfigJson(
+                            host = host,
+                            port = 443,
+                            uuid = uuid,
+                            wsPath = wsPath,
+                            sniHost = sni,
+                            useTls = true
+                        )
+                    } else if (probeTlsPort(host, 8443, vmessHost)) {
+                        activeMode = "vless_tls"
+                        buildXrayVlessConfigJson(
+                            host = host,
+                            port = 8443,
+                            uuid = uuid,
+                            wsPath = wsPath,
+                            sniHost = sni,
+                            useTls = true
+                        )
+                    } else {
+                        throw IllegalStateException("Server unreachable on ports 80, 8080, 443, 8443 from your network")
+                    }
                 } else {
-                    activeMode = "vless_tls"
-                    val tlsPort = 8443
-                    buildXrayVlessConfigJson(
-                        host = host,
-                        port = tlsPort,
-                        uuid = uuid,
-                        wsPath = wsPath,
-                        sniHost = sni,
-                        useTls = true
-                    )
+                    val effectiveHost = effectiveSni(host, sni)
+                    val preferredTlsPorts = when {
+                        useTls && port in listOf(443, 8443) -> listOf(port, if (port == 443) 8443 else 443).distinct()
+                        else -> listOf(443, 8443)
+                    }
+                    var chosenConfig: String? = null
+
+                    for (tlsPort in preferredTlsPorts) {
+                        if (probeTlsPort(host, tlsPort, effectiveHost)) {
+                            activeMode = "vless_tls"
+                            Log.i(TAG, "Probed VLESS TLS route $host:$tlsPort (SNI=$effectiveHost) -> OK")
+                            chosenConfig = buildXrayVlessConfigJson(
+                                host = host,
+                                port = tlsPort,
+                                uuid = uuid,
+                                wsPath = wsPath,
+                                sniHost = sni,
+                                useTls = true
+                            )
+                            break
+                        }
+                        Log.w(TAG, "TLS probe failed on $host:$tlsPort (SNI=$effectiveHost)")
+                    }
+
+                    if (chosenConfig == null && probeWebSocketPort(host, 80, "/vmess", effectiveHost)) {
+                        activeMode = "vmess_ws"
+                        Log.i(TAG, "Probed VMess WS fallback $host:80 -> OK")
+                        chosenConfig = buildXrayVmessConfigJson(
+                            host = host,
+                            port = 80,
+                            uuid = uuid,
+                            wsPath = "/vmess",
+                            sniHost = sni
+                        )
+                    }
+
+                    if (chosenConfig == null && probeWebSocketPort(host, 8080, wsPath, effectiveHost)) {
+                        activeMode = "vless_ws"
+                        Log.i(TAG, "Probed VLESS WS fallback $host:8080 -> OK")
+                        chosenConfig = buildXrayVlessConfigJson(
+                            host = host,
+                            port = 8080,
+                            uuid = uuid,
+                            wsPath = wsPath,
+                            sniHost = sni,
+                            useTls = false
+                        )
+                    }
+
+                    chosenConfig
+                        ?: throw IllegalStateException("Server unreachable on ports 443, 8443, 80, 8080. Check network or try SlowDNS / SNI.")
                 }
 
                 val controller = Libv2ray.newCoreController(object : CoreCallbackHandler {
@@ -490,30 +567,16 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                     controller.startLoop(xrayConfigJson, pfd.fd)
                 } catch (e: Exception) {
                     if (activeMode == "vless_tls") {
-                        Log.w(TAG, "VLESS TLS 8443 failed (${e.message}), trying VMess WS 80...")
-                        try {
-                            activeMode = "vmess_ws"
-                            val vmessFallback = buildXrayVmessConfigJson(
-                                host = host,
-                                port = 80,
-                                uuid = uuid,
-                                wsPath = "/vmess",
-                                sniHost = sni
-                            )
-                            controller.startLoop(vmessFallback, pfd.fd)
-                        } catch (e2: Exception) {
-                            Log.w(TAG, "VMess WS 80 failed (${e2.message}), trying VLESS WS 443...")
-                            activeMode = "vless_ws"
-                            val wsFallback = buildXrayVlessConfigJson(
-                                host = host,
-                                port = 443,
-                                uuid = uuid,
-                                wsPath = wsPath,
-                                sniHost = sni,
-                                useTls = false
-                            )
-                            controller.startLoop(wsFallback, pfd.fd)
-                        }
+                        Log.w(TAG, "VLESS TLS startLoop failed (${e.message}), trying VMess WS 80...")
+                        activeMode = "vmess_ws"
+                        val vmessFallback = buildXrayVmessConfigJson(
+                            host = host,
+                            port = 80,
+                            uuid = uuid,
+                            wsPath = "/vmess",
+                            sniHost = sni
+                        )
+                        controller.startLoop(vmessFallback, pfd.fd)
                     } else {
                         throw e
                     }
@@ -587,6 +650,75 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
         }, 1, 1, TimeUnit.SECONDS)
     }
 
+    private fun effectiveSni(host: String, sniHost: String): String {
+        val trimmedSni = sniHost.trim()
+        if (trimmedSni.isNotBlank()) return trimmedSni
+        val trimmedHost = host.trim()
+        val isIpv4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(trimmedHost)
+        return if (isIpv4) "mktunnelvpn.xyz" else trimmedHost
+    }
+
+    private fun probeTlsPort(host: String, port: Int, sni: String, timeoutMs: Int = 4000): Boolean {
+        return try {
+            val rawSocket = Socket()
+            protect(rawSocket)
+            rawSocket.soTimeout = timeoutMs
+            rawSocket.connect(InetSocketAddress(host, port), timeoutMs)
+            val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+                override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            })
+            val ctx = SSLContext.getInstance("TLS")
+            ctx.init(null, trustAll, SecureRandom())
+            val sslSock = ctx.socketFactory.createSocket(rawSocket, sni, port, true) as SSLSocket
+            sslSock.use {
+                it.soTimeout = timeoutMs
+                it.startHandshake()
+                it.session != null && it.session.isValid
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "probeTlsPort($host:$port) failed: ${e.message}")
+            false
+        }
+    }
+
+    private fun probeWebSocketPort(
+        host: String,
+        port: Int,
+        wsPath: String,
+        hostHeader: String,
+        timeoutMs: Int = 3500
+    ): Boolean {
+        return try {
+            val sock = Socket()
+            protect(sock)
+            sock.soTimeout = timeoutMs
+            sock.connect(InetSocketAddress(host, port), timeoutMs)
+            sock.use { s ->
+                val path = if (wsPath.startsWith("/")) wsPath else "/$wsPath"
+                val req = (
+                    "GET $path HTTP/1.1\r\n" +
+                        "Host: $hostHeader\r\n" +
+                        "Upgrade: websocket\r\n" +
+                        "Connection: Upgrade\r\n" +
+                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+                        "Sec-WebSocket-Version: 13\r\n\r\n"
+                    ).toByteArray(Charsets.US_ASCII)
+                s.getOutputStream().write(req)
+                s.getOutputStream().flush()
+                val buf = ByteArray(256)
+                val n = s.getInputStream().read(buf)
+                if (n <= 0) return false
+                val resp = String(buf, 0, n, Charsets.US_ASCII)
+                resp.contains("101")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "probeWebSocketPort($host:$port) failed: ${e.message}")
+            false
+        }
+    }
+
     private fun buildXrayVlessConfigJson(
         host: String,
         port: Int,
@@ -620,7 +752,7 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                 "settings",
                 JSONObject()
                     .put("name", "tun0")
-                    .put("mtu", 1400)
+                    .put("mtu", 1360)
                     .put("userLevel", 0)
             )
             .put(
@@ -641,7 +773,7 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
             .put("port", port)
             .put("users", JSONArray().put(user))
 
-        val wsHost = if (sniHost.isNotBlank()) sniHost.trim() else host
+        val wsHost = effectiveSni(host, sniHost)
         val streamSettings = JSONObject()
             .put("network", "ws")
             .put(
@@ -658,6 +790,7 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                 JSONObject()
                     .put("pinnedPeerCertSha256", DEFAULT_CERT_SHA256)
                     .put("serverName", wsHost)
+                    .put("alpn", JSONArray().put("http/1.1"))
             )
         } else {
             streamSettings.put("security", "none")
@@ -737,7 +870,7 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                 "settings",
                 JSONObject()
                     .put("name", "tun0")
-                    .put("mtu", 1400)
+                    .put("mtu", 1360)
                     .put("userLevel", 0)
             )
             .put(
@@ -758,7 +891,7 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
             .put("port", port)
             .put("users", JSONArray().put(user))
 
-        val wsHost = if (sniHost.isNotBlank()) sniHost.trim() else host
+        val wsHost = effectiveSni(host, sniHost)
         val streamSettings = JSONObject()
             .put("network", "ws")
             .put("security", "none")
@@ -838,7 +971,7 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                 "settings",
                 JSONObject()
                     .put("name", "tun0")
-                    .put("mtu", 1400)
+                    .put("mtu", 1360)
                     .put("userLevel", 0)
             )
             .put(
@@ -935,7 +1068,7 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                 "settings",
                 JSONObject()
                     .put("name", "tun0")
-                    .put("mtu", 1400)
+                    .put("mtu", 1360)
                     .put("userLevel", 0)
             )
             .put(
@@ -962,7 +1095,7 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                     .put("secretKey", privateKey)
                     .put("address", JSONArray().put("10.66.66.2/32"))
                     .put("peers", JSONArray().put(peer))
-                    .put("mtu", 1400)
+                    .put("mtu", 1360)
                     .put("noKernelTun", true)
                     .put("domainStrategy", "ForceIPv4")
             )
