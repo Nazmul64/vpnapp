@@ -287,7 +287,7 @@ class VpnProvider extends ChangeNotifier {
       LogEntry(
         timestamp: now,
         tag: 'SERVER',
-        message: 'Auto Select Server mode active -> Contabo Cloud Node 1 (89.116.28.187:443)',
+        message: 'Auto Select Server mode active -> MK Cloud Secure Node (TLS 443)',
         level: LogLevel.info,
       ),
     ]);
@@ -668,7 +668,7 @@ class VpnProvider extends ChangeNotifier {
       LogEntry(
         timestamp: DateTime.now(),
         tag: 'TUNNEL',
-        message: 'Connected Successfully 😍 [Contabo DE 89.116.28.187 ($tunnelMode) via $_currentNetwork] - Real Traffic Active',
+        message: 'Connected Successfully 😍 [MK Secure Node ($tunnelMode) via $_currentNetwork] - Real Traffic Active',
         level: LogLevel.success,
       ),
     );

@@ -16,16 +16,16 @@ class VpnPlatformService {
   /// Establishes native Android VpnService tunnel to display system [VPN] status bar icon
   static Future<bool> startVpn({
     String mode = 'vless_ws',
-    String host = '89.116.28.187',
-    int port = 80,
+    String host = 'auto',
+    int port = 443,
     String sni = '',
     String payload = '',
-    String uuid = 'a8e93f12-4c28-4679-b1d7-2f3b9071c892',
-    String wsPath = '/mktunnel',
-    String sshUser = 'free_user',
-    String sshPass = 'vpnpass2026',
-    String serverTitle = 'Contabo Node',
-    bool useTls = false,
+    String uuid = 'auto',
+    String wsPath = 'auto',
+    String sshUser = 'auto',
+    String sshPass = 'auto',
+    String serverTitle = 'MK Secure Node',
+    bool useTls = true,
   }) async {
     try {
       final res = await _channel.invokeMethod<bool>('startVpn', {

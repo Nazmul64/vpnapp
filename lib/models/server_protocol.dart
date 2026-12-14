@@ -22,7 +22,7 @@ class ServerProtocol {
     this.serverNum = '',
     this.isIpServer = false,
     this.isVip = false,
-    this.hostAddress = '89.116.28.187',
+    this.hostAddress = 'auto',
   });
 
   bool get isAuto => id == 'auto_select';

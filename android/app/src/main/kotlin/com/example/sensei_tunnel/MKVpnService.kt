@@ -42,18 +42,6 @@ class MKVpnService : VpnService() {
         const val NOTIFICATION_ID_CONNECTION = 2027
         const val GROUP_KEY_VPN = "com.mktunnel.vpn.NOTIF_GROUP"
 
-        const val DEFAULT_HOST = "89.116.28.187"
-        const val DEFAULT_UUID = "a8e93f12-4c28-4679-b1d7-2f3b9071c892"
-        const val DEFAULT_WS_PATH = "/mktunnel"
-        const val DEFAULT_CERT_SHA256 = "bc35c0934ff04a33d0f6a8a0717ee0f6a405caf4f57d80e8539cc2c19bf1f2c2"
-        const val DEFAULT_REALITY_PUB = "9XjbpPU8nX3k5YTlNAzlkeEWy_zElEgE01zmZsLuzBw"
-        const val DEFAULT_REALITY_SID = "6d6b3236"
-        const val DEFAULT_SSH_USER = "free_user"
-        const val DEFAULT_SSH_PASS = "vpnpass2026"
-        const val DEFAULT_WG_SERVER_PUB = "4rCkbTN4+ATnSeyyiYfgRohbwGJrIWZKMvkDPEDR0xo="
-        const val DEFAULT_WG_CLIENT_PRIV = "2NiPmk8KCzbgORUkav++0mfk4bBgHORx4QkbX3Vmq1A="
-        const val DEFAULT_DNSTT_PUB = "6251546e02b40ee3669da72dcdbd3cb4ae6b42de257c396c18579872ed8c434e"
-        const val DEFAULT_DNSTT_DOMAIN = "tns.mktunnelvpn.xyz"
         const val DEFAULT_OVPN_CA = """-----BEGIN CERTIFICATE-----
 MIIDEzCCAfugAwIBAgIUdxfGnLZCaq7GSBV/hYTUobaOUAwwDQYJKoZIhvcNAQEL
 BQAwGTEXMBUGA1UEAwwOTUtUdW5uZWxWUE4tQ0EwHhcNMjYxMTI0MTIxMDE3WhcN
@@ -153,16 +141,27 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
             return START_NOT_STICKY
         }
 
+        if (!TunnelVault.verifyIntegrity(this)) {
+            lastError = "App integrity check failed"
+            stopVpnTunnel()
+            return START_NOT_STICKY
+        }
+
         val mode = intent?.getStringExtra("mode") ?: "vless_ws"
-        val host = intent?.getStringExtra("host")?.takeIf { it.isNotBlank() } ?: DEFAULT_HOST
+        val rawHost = intent?.getStringExtra("host")?.trim() ?: ""
+        val host = if (rawHost.isBlank() || rawHost.equals("auto", ignoreCase = true)) TunnelVault.host(this) else rawHost
         val port = intent?.getIntExtra("port", 80) ?: 80
         val sni = intent?.getStringExtra("sni") ?: ""
         val payload = intent?.getStringExtra("payload") ?: ""
-        val uuid = intent?.getStringExtra("uuid")?.takeIf { it.isNotBlank() } ?: DEFAULT_UUID
-        val wsPath = intent?.getStringExtra("wsPath")?.takeIf { it.isNotBlank() } ?: DEFAULT_WS_PATH
-        val sshUser = intent?.getStringExtra("sshUser")?.takeIf { it.isNotBlank() } ?: DEFAULT_SSH_USER
-        val sshPass = intent?.getStringExtra("sshPass")?.takeIf { it.isNotBlank() } ?: DEFAULT_SSH_PASS
-        val serverTitle = intent?.getStringExtra("serverTitle")?.takeIf { it.isNotBlank() } ?: "Contabo Node ($host)"
+        val rawUuid = intent?.getStringExtra("uuid")?.trim() ?: ""
+        val uuid = if (rawUuid.isBlank() || rawUuid.equals("auto", ignoreCase = true)) TunnelVault.uuid(this) else rawUuid
+        val rawWsPath = intent?.getStringExtra("wsPath")?.trim() ?: ""
+        val wsPath = if (rawWsPath.isBlank() || rawWsPath.equals("auto", ignoreCase = true)) TunnelVault.wsPath(this) else rawWsPath
+        val rawSshUser = intent?.getStringExtra("sshUser")?.trim() ?: ""
+        val sshUser = if (rawSshUser.isBlank() || rawSshUser.equals("auto", ignoreCase = true)) TunnelVault.sshUser(this) else rawSshUser
+        val rawSshPass = intent?.getStringExtra("sshPass")?.trim() ?: ""
+        val sshPass = if (rawSshPass.isBlank() || rawSshPass.equals("auto", ignoreCase = true)) TunnelVault.sshPass(this) else rawSshPass
+        val serverTitle = intent?.getStringExtra("serverTitle")?.takeIf { it.isNotBlank() } ?: "MK Secure Node"
         val useTls = intent?.getBooleanExtra("useTls", false) ?: false
 
         currentServerTitle = serverTitle
@@ -321,8 +320,8 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                     buildXrayWireguardConfigJson(
                         host = host,
                         port = wgPort,
-                        privateKey = DEFAULT_WG_CLIENT_PRIV,
-                        serverPublicKey = DEFAULT_WG_SERVER_PUB
+                        privateKey = TunnelVault.wgClientPriv(this),
+                        serverPublicKey = TunnelVault.wgServerPub(this)
                     )
                 } else if (isSlowDns) {
                     activeMode = "slowdns"
@@ -339,12 +338,14 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                             dnsttProcess?.destroyForcibly()
                             dnsttProcess = null
                             val dnsEndpoint = "$host:$dnsPort"
-                            Log.i(TAG, "Starting SlowDNS dnstt -> $dnsEndpoint ($DEFAULT_DNSTT_DOMAIN)")
+                            val dnsttPub = TunnelVault.dnsttPub(this)
+                            val dnsttDomain = TunnelVault.dnsttDomain(this)
+                            Log.i(TAG, "Starting SlowDNS dnstt -> UDP $dnsPort")
                             val pb = ProcessBuilder(
                                 libPath.absolutePath,
                                 "-udp", dnsEndpoint,
-                                "-pubkey", DEFAULT_DNSTT_PUB,
-                                DEFAULT_DNSTT_DOMAIN,
+                                "-pubkey", dnsttPub,
+                                dnsttDomain,
                                 "127.0.0.1:$LOCAL_DNSTT_PORT"
                             )
                             pb.redirectErrorStream(true)
@@ -872,8 +873,8 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                     .put("show", false)
                     .put("fingerprint", "chrome")
                     .put("serverName", serverName)
-                    .put("publicKey", DEFAULT_REALITY_PUB)
-                    .put("shortId", DEFAULT_REALITY_SID)
+                    .put("publicKey", TunnelVault.realityPub(this))
+                    .put("shortId", TunnelVault.realitySid(this))
                     .put("spiderX", "/")
             )
         val proxyOutbound = JSONObject()
@@ -916,7 +917,7 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
             streamSettings.put(
                 "tlsSettings",
                 JSONObject()
-                    .put("pinnedPeerCertSha256", DEFAULT_CERT_SHA256)
+                    .put("pinnedPeerCertSha256", TunnelVault.certSha256(this))
                     .put("serverName", wsHost)
                     .put("alpn", JSONArray().put("http/1.1"))
             )

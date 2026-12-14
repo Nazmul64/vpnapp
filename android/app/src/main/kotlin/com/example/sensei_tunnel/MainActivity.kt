@@ -43,15 +43,15 @@ class MainActivity : FlutterActivity() {
                         val intent = Intent(this, MKVpnService::class.java).apply {
                             action = MKVpnService.ACTION_START
                             putExtra("mode", call.argument<String>("mode") ?: "vless_ws")
-                            putExtra("host", call.argument<String>("host") ?: MKVpnService.DEFAULT_HOST)
-                            putExtra("port", call.argument<Int>("port") ?: 80)
+                            putExtra("host", call.argument<String>("host") ?: "auto")
+                            putExtra("port", call.argument<Int>("port") ?: 443)
                             putExtra("sni", call.argument<String>("sni") ?: "")
                             putExtra("payload", call.argument<String>("payload") ?: "")
-                            putExtra("uuid", call.argument<String>("uuid") ?: MKVpnService.DEFAULT_UUID)
-                            putExtra("wsPath", call.argument<String>("wsPath") ?: MKVpnService.DEFAULT_WS_PATH)
-                            putExtra("sshUser", call.argument<String>("sshUser") ?: MKVpnService.DEFAULT_SSH_USER)
-                            putExtra("sshPass", call.argument<String>("sshPass") ?: MKVpnService.DEFAULT_SSH_PASS)
-                            putExtra("serverTitle", call.argument<String>("serverTitle") ?: "Contabo Node")
+                            putExtra("uuid", call.argument<String>("uuid") ?: "auto")
+                            putExtra("wsPath", call.argument<String>("wsPath") ?: "auto")
+                            putExtra("sshUser", call.argument<String>("sshUser") ?: "auto")
+                            putExtra("sshPass", call.argument<String>("sshPass") ?: "auto")
+                            putExtra("serverTitle", call.argument<String>("serverTitle") ?: "MK Secure Node")
                             putExtra("useTls", call.argument<Boolean>("useTls") ?: false)
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
