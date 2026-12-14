@@ -57,7 +57,8 @@ class SshSocksTunnel(
         config["PreferredAuthentications"] = "password,keyboard-interactive"
         config["Compression"] = "no"
         session.setConfig(config)
-        session.timeout = 15000
+        val connectTimeout = if (host == "127.0.0.1" || host == "localhost") 28000 else 15000
+        session.timeout = connectTimeout
 
         session.setSocketFactory(object : SocketFactory {
             override fun createSocket(h: String, p: Int): Socket {
@@ -68,7 +69,7 @@ class SshSocksTunnel(
             override fun getOutputStream(socket: Socket): OutputStream = socket.getOutputStream()
         })
 
-        session.connect(15000)
+        session.connect(connectTimeout)
         session.setServerAliveInterval(20000)
         session.setServerAliveCountMax(3)
         sshSession = session

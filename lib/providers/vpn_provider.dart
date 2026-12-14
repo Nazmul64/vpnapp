@@ -627,7 +627,7 @@ class VpnProvider extends ChangeNotifier {
     }
 
     // Wait for native core (Xray / WireGuard / SlowDNS / OpenVPN / SSH) to bind tunFd and finish handshake
-    final maxAttempts = (tunnelMode.contains('openvpn') || tunnelMode.contains('slowdns')) ? 28 : 14;
+    final maxAttempts = (tunnelMode.contains('openvpn') || tunnelMode.contains('slowdns')) ? 75 : 25;
     bool isNativeRunning = false;
     String nativeError = '';
     for (int i = 0; i < maxAttempts; i++) {

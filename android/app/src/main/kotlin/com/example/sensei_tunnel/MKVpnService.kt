@@ -292,6 +292,11 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                 builder.addDnsServer("1.1.1.1")
                 builder.addDnsServer("8.8.8.8")
                 builder.addRoute("0.0.0.0", 0)
+                // Capture carrier IPv6 on UAE/KSA/Ethiopia dual-stack LTE so WhatsApp never leaks outside VPN
+                try {
+                    builder.addAddress("fd00:10:8::2", 64)
+                    builder.addRoute("::", 0)
+                } catch (_: Exception) {}
                 try {
                     builder.addDisallowedApplication(packageName)
                 } catch (_: Exception) {}
@@ -325,45 +330,65 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                     if (!libPath.exists()) {
                         throw IllegalStateException("SlowDNS native library missing")
                     }
-                    val dnsEndpoint = "$host:5300"
-                    val pb = ProcessBuilder(
-                        libPath.absolutePath,
-                        "-udp", dnsEndpoint,
-                        "-pubkey", DEFAULT_DNSTT_PUB,
-                        DEFAULT_DNSTT_DOMAIN,
-                        "127.0.0.1:$LOCAL_DNSTT_PORT"
-                    )
-                    pb.redirectErrorStream(true)
-                    dnsttProcess = pb.start()
-
-                    var dnsttReady = false
-                    for (attempt in 0 until 20) {
-                        if (dnsttProcess?.isAlive != true) break
+                    // Try UDP 53 first (allowed by carriers in Ethiopia/KSA/UAE/Yemen), fallback to UDP 5300
+                    val dnsPorts = listOf(53, 5300)
+                    var slowDnsConnected = false
+                    var lastSlowErr: Exception? = null
+                    for (dnsPort in dnsPorts) {
                         try {
-                            Socket().use { s ->
-                                s.connect(InetSocketAddress("127.0.0.1", LOCAL_DNSTT_PORT), 250)
+                            dnsttProcess?.destroyForcibly()
+                            dnsttProcess = null
+                            val dnsEndpoint = "$host:$dnsPort"
+                            Log.i(TAG, "Starting SlowDNS dnstt -> $dnsEndpoint ($DEFAULT_DNSTT_DOMAIN)")
+                            val pb = ProcessBuilder(
+                                libPath.absolutePath,
+                                "-udp", dnsEndpoint,
+                                "-pubkey", DEFAULT_DNSTT_PUB,
+                                DEFAULT_DNSTT_DOMAIN,
+                                "127.0.0.1:$LOCAL_DNSTT_PORT"
+                            )
+                            pb.redirectErrorStream(true)
+                            dnsttProcess = pb.start()
+
+                            var dnsttReady = false
+                            for (attempt in 0 until 20) {
+                                if (dnsttProcess?.isAlive != true) break
+                                try {
+                                    Socket().use { s ->
+                                        s.connect(InetSocketAddress("127.0.0.1", LOCAL_DNSTT_PORT), 250)
+                                    }
+                                    dnsttReady = true
+                                    break
+                                } catch (_: Exception) {
+                                    Thread.sleep(200)
+                                }
                             }
-                            dnsttReady = true
+                            if (!dnsttReady && dnsttProcess?.isAlive != true) {
+                                throw IllegalStateException("SlowDNS daemon exited on UDP $dnsPort")
+                            }
+
+                            val ssh = SshSocksTunnel(this)
+                            ssh.start(
+                                host = "127.0.0.1",
+                                port = LOCAL_DNSTT_PORT,
+                                username = sshUser,
+                                password = sshPass,
+                                transportMode = "direct",
+                                sniHost = "",
+                                customPayload = ""
+                            )
+                            sshTunnel = ssh
+                            slowDnsConnected = true
+                            Log.i(TAG, "SlowDNS tunnel established via UDP $dnsPort")
                             break
-                        } catch (_: Exception) {
-                            Thread.sleep(200)
+                        } catch (e: Exception) {
+                            lastSlowErr = e
+                            Log.w(TAG, "SlowDNS via UDP $dnsPort failed: ${e.message}")
                         }
                     }
-                    if (!dnsttReady && dnsttProcess?.isAlive != true) {
-                        throw IllegalStateException("SlowDNS daemon exited unexpectedly")
+                    if (!slowDnsConnected) {
+                        throw lastSlowErr ?: IllegalStateException("SlowDNS failed on UDP 53 and 5300")
                     }
-
-                    val ssh = SshSocksTunnel(this)
-                    ssh.start(
-                        host = "127.0.0.1",
-                        port = LOCAL_DNSTT_PORT,
-                        username = sshUser,
-                        password = sshPass,
-                        transportMode = "direct",
-                        sniHost = "",
-                        customPayload = ""
-                    )
-                    sshTunnel = ssh
                     buildXraySocksConfigJson(SshSocksTunnel.LOCAL_SOCKS_PORT)
                 } else if (isOpenVpn) {
                     activeMode = "openvpn"
@@ -755,10 +780,12 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
         )
         root.put(
             "dns",
-            JSONObject().put(
-                "servers",
-                JSONArray().put("1.1.1.1").put("8.8.8.8")
-            )
+            JSONObject()
+                .put("queryStrategy", "UseIPv4")
+                .put(
+                    "servers",
+                    JSONArray().put("1.1.1.1").put("8.8.8.8")
+                )
         )
         val tunInbound = JSONObject()
             .put("tag", "tun-in")
@@ -785,7 +812,10 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
         val directOutbound = JSONObject()
             .put("tag", "direct")
             .put("protocol", "freedom")
-        root.put("outbounds", JSONArray().put(proxyOutbound).put(dnsOutbound).put(directOutbound))
+        val blockOutbound = JSONObject()
+            .put("tag", "block")
+            .put("protocol", "blackhole")
+        root.put("outbounds", JSONArray().put(proxyOutbound).put(dnsOutbound).put(directOutbound).put(blockOutbound))
 
         val rules = JSONArray()
             .put(
@@ -794,6 +824,13 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                     .put("inboundTag", JSONArray().put("tun-in"))
                     .put("port", "53")
                     .put("outboundTag", "dns-out")
+            )
+            .put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("inboundTag", JSONArray().put("tun-in"))
+                    .put("ip", JSONArray().put("::/0"))
+                    .put("outboundTag", "block")
             )
             .put(
                 JSONObject()
@@ -855,43 +892,6 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
         sniHost: String,
         useTls: Boolean
     ): String {
-        val root = JSONObject()
-        root.put("log", JSONObject().put("loglevel", "warning"))
-        root.put("stats", JSONObject())
-        root.put(
-            "policy",
-            JSONObject()
-                .put("levels", JSONObject().put("0", JSONObject().put("statsUserUplink", true).put("statsUserDownlink", true)))
-                .put("system", JSONObject().put("statsOutboundUplink", true).put("statsOutboundDownlink", true))
-        )
-
-        root.put(
-            "dns",
-            JSONObject().put(
-                "servers",
-                JSONArray().put("1.1.1.1").put("8.8.8.8")
-            )
-        )
-
-        val tunInbound = JSONObject()
-            .put("tag", "tun-in")
-            .put("protocol", "tun")
-            .put(
-                "settings",
-                JSONObject()
-                    .put("name", "tun0")
-                    .put("mtu", 1360)
-                    .put("userLevel", 0)
-            )
-            .put(
-                "sniffing",
-                JSONObject()
-                    .put("enabled", true)
-                    .put("destOverride", JSONArray().put("http").put("tls").put("quic"))
-                    .put("routeOnly", false)
-            )
-        root.put("inbounds", JSONArray().put(tunInbound))
-
         val user = JSONObject()
             .put("id", uuid)
             .put("encryption", "none")
@@ -930,40 +930,7 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
             .put("settings", JSONObject().put("vnext", JSONArray().put(vnextItem)))
             .put("streamSettings", streamSettings)
 
-        val dnsOutbound = JSONObject()
-            .put("tag", "dns-out")
-            .put("protocol", "dns")
-
-        val directOutbound = JSONObject()
-            .put("tag", "direct")
-            .put("protocol", "freedom")
-
-        root.put("outbounds", JSONArray().put(proxyOutbound).put(dnsOutbound).put(directOutbound))
-
-        val rules = JSONArray()
-            .put(
-                JSONObject()
-                    .put("type", "field")
-                    .put("inboundTag", JSONArray().put("tun-in"))
-                    .put("port", "53")
-                    .put("outboundTag", "dns-out")
-            )
-            .put(
-                JSONObject()
-                    .put("type", "field")
-                    .put("inboundTag", JSONArray().put("tun-in"))
-                    .put("network", "tcp,udp")
-                    .put("outboundTag", "proxy")
-            )
-
-        root.put(
-            "routing",
-            JSONObject()
-                .put("domainStrategy", "AsIs")
-                .put("rules", rules)
-        )
-
-        return root.toString()
+        return buildXrayConfigWithProxy(proxyOutbound)
     }
 
     private fun buildXrayVmessConfigJson(
@@ -973,43 +940,6 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
         wsPath: String,
         sniHost: String
     ): String {
-        val root = JSONObject()
-        root.put("log", JSONObject().put("loglevel", "warning"))
-        root.put("stats", JSONObject())
-        root.put(
-            "policy",
-            JSONObject()
-                .put("levels", JSONObject().put("0", JSONObject().put("statsUserUplink", true).put("statsUserDownlink", true)))
-                .put("system", JSONObject().put("statsOutboundUplink", true).put("statsOutboundDownlink", true))
-        )
-
-        root.put(
-            "dns",
-            JSONObject().put(
-                "servers",
-                JSONArray().put("1.1.1.1").put("8.8.8.8")
-            )
-        )
-
-        val tunInbound = JSONObject()
-            .put("tag", "tun-in")
-            .put("protocol", "tun")
-            .put(
-                "settings",
-                JSONObject()
-                    .put("name", "tun0")
-                    .put("mtu", 1360)
-                    .put("userLevel", 0)
-            )
-            .put(
-                "sniffing",
-                JSONObject()
-                    .put("enabled", true)
-                    .put("destOverride", JSONArray().put("http").put("tls").put("quic"))
-                    .put("routeOnly", false)
-            )
-        root.put("inbounds", JSONArray().put(tunInbound))
-
         val user = JSONObject()
             .put("id", uuid)
             .put("security", "auto")
@@ -1036,40 +966,7 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
             .put("settings", JSONObject().put("vnext", JSONArray().put(vnextItem)))
             .put("streamSettings", streamSettings)
 
-        val dnsOutbound = JSONObject()
-            .put("tag", "dns-out")
-            .put("protocol", "dns")
-
-        val directOutbound = JSONObject()
-            .put("tag", "direct")
-            .put("protocol", "freedom")
-
-        root.put("outbounds", JSONArray().put(proxyOutbound).put(dnsOutbound).put(directOutbound))
-
-        val rules = JSONArray()
-            .put(
-                JSONObject()
-                    .put("type", "field")
-                    .put("inboundTag", JSONArray().put("tun-in"))
-                    .put("port", "53")
-                    .put("outboundTag", "dns-out")
-            )
-            .put(
-                JSONObject()
-                    .put("type", "field")
-                    .put("inboundTag", JSONArray().put("tun-in"))
-                    .put("network", "tcp,udp")
-                    .put("outboundTag", "proxy")
-            )
-
-        root.put(
-            "routing",
-            JSONObject()
-                .put("domainStrategy", "AsIs")
-                .put("rules", rules)
-        )
-
-        return root.toString()
+        return buildXrayConfigWithProxy(proxyOutbound)
     }
 
     private fun buildXraySocksConfigJson(localSocksPort: Int): String {
@@ -1083,13 +980,15 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                 .put("system", JSONObject().put("statsOutboundUplink", true).put("statsOutboundDownlink", true))
         )
 
-        // Force DNS over TCP so it traverses SSH SOCKS5 cleanly
+        // Force DNS over TCP (IPv4 only) so it traverses SSH/OpenVPN/SlowDNS SOCKS5 cleanly
         root.put(
             "dns",
-            JSONObject().put(
-                "servers",
-                JSONArray().put("tcp://8.8.8.8").put("tcp://1.1.1.1")
-            )
+            JSONObject()
+                .put("queryStrategy", "UseIPv4")
+                .put(
+                    "servers",
+                    JSONArray().put("tcp://8.8.8.8").put("tcp://1.1.1.1")
+                )
         )
 
         val tunInbound = JSONObject()
@@ -1137,7 +1036,11 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                     .put("port", 53)
             )
 
-        root.put("outbounds", JSONArray().put(proxyOutbound).put(dnsOutbound))
+        val blockOutbound = JSONObject()
+            .put("tag", "block")
+            .put("protocol", "blackhole")
+
+        root.put("outbounds", JSONArray().put(proxyOutbound).put(dnsOutbound).put(blockOutbound))
 
         val rules = JSONArray()
             .put(
@@ -1146,6 +1049,13 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
                     .put("inboundTag", JSONArray().put("tun-in"))
                     .put("port", "53")
                     .put("outboundTag", "dns-out")
+            )
+            .put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("inboundTag", JSONArray().put("tun-in"))
+                    .put("ip", JSONArray().put("::/0"))
+                    .put("outboundTag", "block")
             )
             .put(
                 JSONObject()
