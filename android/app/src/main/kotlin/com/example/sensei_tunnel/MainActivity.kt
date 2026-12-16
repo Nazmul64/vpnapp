@@ -7,12 +7,14 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
+import android.provider.Settings
 import android.telephony.SubscriptionManager
 import android.telephony.SubscriptionInfo
 import android.telephony.TelephonyManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.security.MessageDigest
 import java.util.Locale
 
 class MainActivity : FlutterActivity() {
@@ -108,6 +110,19 @@ class MainActivity : FlutterActivity() {
                 "getDetailedSimInfo" -> {
                     val details = getDetailedSimInfo(this)
                     result.success(details)
+                }
+                "getDeviceHwid" -> {
+                    try {
+                        val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+                            ?: "${Build.MANUFACTURER}-${Build.MODEL}-${Build.BOARD}"
+                        val hash = MessageDigest.getInstance("SHA-256")
+                            .digest("MK_HWID::$androidId".toByteArray(Charsets.UTF_8))
+                            .joinToString("") { "%02X".format(it) }
+                            .take(16)
+                        result.success("MK-${hash.substring(0, 4)}-${hash.substring(4, 8)}-${hash.substring(8, 12)}-${hash.substring(12, 16)}")
+                    } catch (e: Exception) {
+                        result.success("")
+                    }
                 }
                 else -> result.notImplemented()
             }

@@ -67,6 +67,10 @@ class VpnProvider extends ChangeNotifier {
 
   Future<void> syncTimeWithBackend() async {
     try {
+      final uniqueHwid = await VpnPlatformService.getDeviceHwid();
+      if (uniqueHwid.isNotEmpty) {
+        VpnApiService.deviceHwid = uniqueHwid;
+      }
       final res = await VpnApiService.initApp();
       if (res != null && res['remaining_seconds'] != null) {
         final sec = res['remaining_seconds'];

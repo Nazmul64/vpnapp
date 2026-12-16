@@ -251,10 +251,118 @@ class VpnAdService {
       onFinished?.call();
       return;
     }
+    final ready = await ensureInitialized();
+    if (!ready) {
+      onFinished?.call();
+      return;
+    }
 
     final interEnabled = _isFormatEnabledFromMap(ads, 'interstitial');
     final riEnabled = _isFormatEnabledFromMap(ads, 'rewarded_interstitial');
     final rewardedEnabled = _isFormatEnabledFromMap(ads, 'rewarded');
+
+    void tryRewardedVideoFallback() {
+      if (!rewardedEnabled) {
+        onFinished?.call();
+        return;
+      }
+      final rewardId = _resolveUnitId(ads['admob_rewarded_id'] ?? ads['rewarded_id'] ?? ads['rewarded'], defaultRewardedId);
+      if (_cachedRewardedAd != null && _loadedRewardedId == rewardId) {
+        final ad = _cachedRewardedAd!;
+        _cachedRewardedAd = null;
+        ad.fullScreenContentCallback = FullScreenContentCallback(
+          onAdDismissedFullScreenContent: (a) {
+            a.dispose();
+            _loadRewarded(rewardId);
+            onFinished?.call();
+          },
+          onAdFailedToShowFullScreenContent: (a, _) {
+            a.dispose();
+            _loadRewarded(rewardId);
+            onFinished?.call();
+          },
+        );
+        ad.show(onUserEarnedReward: (_, _) {});
+        return;
+      }
+      RewardedAd.load(
+        adUnitId: rewardId,
+        request: const AdRequest(),
+        rewardedAdLoadCallback: RewardedAdLoadCallback(
+          onAdLoaded: (ad) {
+            ad.fullScreenContentCallback = FullScreenContentCallback(
+              onAdDismissedFullScreenContent: (a) {
+                a.dispose();
+                _loadRewarded(rewardId);
+                onFinished?.call();
+              },
+              onAdFailedToShowFullScreenContent: (a, _) {
+                a.dispose();
+                onFinished?.call();
+              },
+            );
+            ad.show(onUserEarnedReward: (_, _) {});
+          },
+          onAdFailedToLoad: (err) {
+            debugPrint('Connect RewardedAd failed: ${err.code} ${err.message}');
+            onFinished?.call();
+          },
+        ),
+      );
+    }
+
+    void tryRewardedInterstitialFallback() {
+      if (!riEnabled) {
+        tryRewardedVideoFallback();
+        return;
+      }
+      final riId = _resolveUnitId(
+        ads['admob_rewarded_interstitial_id'] ?? ads['rewarded_interstitial_id'] ?? ads['rewarded_interstitial'],
+        defaultRewardedInterstitialId,
+      );
+      if (_cachedRewardedInterstitialAd != null && _loadedRewardedInterstitialId == riId) {
+        final ad = _cachedRewardedInterstitialAd!;
+        _cachedRewardedInterstitialAd = null;
+        ad.fullScreenContentCallback = FullScreenContentCallback(
+          onAdDismissedFullScreenContent: (a) {
+            a.dispose();
+            _loadRewardedInterstitial(riId);
+            onFinished?.call();
+          },
+          onAdFailedToShowFullScreenContent: (a, _) {
+            a.dispose();
+            _loadRewardedInterstitial(riId);
+            onFinished?.call();
+          },
+        );
+        ad.show(onUserEarnedReward: (_, _) {});
+        return;
+      }
+      RewardedInterstitialAd.load(
+        adUnitId: riId,
+        request: const AdRequest(),
+        rewardedInterstitialAdLoadCallback: RewardedInterstitialAdLoadCallback(
+          onAdLoaded: (ad) {
+            ad.fullScreenContentCallback = FullScreenContentCallback(
+              onAdDismissedFullScreenContent: (a) {
+                a.dispose();
+                _loadRewardedInterstitial(riId);
+                onFinished?.call();
+              },
+              onAdFailedToShowFullScreenContent: (a, _) {
+                a.dispose();
+                onFinished?.call();
+              },
+            );
+            ad.show(onUserEarnedReward: (_, _) {});
+          },
+          onAdFailedToLoad: (err) {
+            debugPrint('Connect RewardedInterstitial failed: ${err.code} ${err.message}');
+            tryRewardedVideoFallback();
+          },
+        ),
+      );
+    }
 
     if (interEnabled) {
       final adUnitId = _resolveUnitId(ads['admob_interstitial_id'] ?? ads['interstitial_id'] ?? ads['interstitial'], defaultInterstitialId);
@@ -295,85 +403,16 @@ class VpnAdService {
             );
             ad.show();
           },
-          onAdFailedToLoad: (_) => onFinished?.call(),
+          onAdFailedToLoad: (err) {
+            debugPrint('Connect Interstitial failed: ${err.code} ${err.message}');
+            tryRewardedInterstitialFallback();
+          },
         ),
       );
       return;
     }
 
-    if (riEnabled) {
-      final riId = _resolveUnitId(
-        ads['admob_rewarded_interstitial_id'] ?? ads['rewarded_interstitial_id'] ?? ads['rewarded_interstitial'],
-        defaultRewardedInterstitialId,
-      );
-      if (_cachedRewardedInterstitialAd != null && _loadedRewardedInterstitialId == riId) {
-        final ad = _cachedRewardedInterstitialAd!;
-        _cachedRewardedInterstitialAd = null;
-        ad.fullScreenContentCallback = FullScreenContentCallback(
-          onAdDismissedFullScreenContent: (a) {
-            a.dispose();
-            _loadRewardedInterstitial(riId);
-            onFinished?.call();
-          },
-          onAdFailedToShowFullScreenContent: (a, _) {
-            a.dispose();
-            _loadRewardedInterstitial(riId);
-            onFinished?.call();
-          },
-        );
-        await ad.show(onUserEarnedReward: (_, _) {});
-        return;
-      }
-
-      RewardedInterstitialAd.load(
-        adUnitId: riId,
-        request: const AdRequest(),
-        rewardedInterstitialAdLoadCallback: RewardedInterstitialAdLoadCallback(
-          onAdLoaded: (ad) {
-            ad.fullScreenContentCallback = FullScreenContentCallback(
-              onAdDismissedFullScreenContent: (a) {
-                a.dispose();
-                _loadRewardedInterstitial(riId);
-                onFinished?.call();
-              },
-              onAdFailedToShowFullScreenContent: (a, _) {
-                a.dispose();
-                onFinished?.call();
-              },
-            );
-            ad.show(onUserEarnedReward: (_, _) {});
-          },
-          onAdFailedToLoad: (_) => onFinished?.call(),
-        ),
-      );
-      return;
-    }
-
-    // Default video ad on connect when Interstitial/RewardedInterstitial are OFF and Rewarded Video is ON
-    if (rewardedEnabled) {
-      final rewardId = _resolveUnitId(ads['admob_rewarded_id'] ?? ads['rewarded_id'] ?? ads['rewarded'], defaultRewardedId);
-      if (_cachedRewardedAd != null && _loadedRewardedId == rewardId) {
-        final ad = _cachedRewardedAd!;
-        _cachedRewardedAd = null;
-        ad.fullScreenContentCallback = FullScreenContentCallback(
-          onAdDismissedFullScreenContent: (a) {
-            a.dispose();
-            _loadRewarded(rewardId);
-            onFinished?.call();
-          },
-          onAdFailedToShowFullScreenContent: (a, _) {
-            a.dispose();
-            _loadRewarded(rewardId);
-            onFinished?.call();
-          },
-        );
-        await ad.show(onUserEarnedReward: (_, _) {});
-        return;
-      }
-      _loadRewarded(rewardId);
-    }
-
-    onFinished?.call();
+    tryRewardedInterstitialFallback();
   }
 
   /// Legacy alias
@@ -405,6 +444,7 @@ class VpnAdService {
       onReward(rewardMinutes);
       return;
     }
+    await ensureInitialized();
 
     if (_cachedRewardedAd != null && _loadedRewardedId == adUnitId) {
       final ad = _cachedRewardedAd!;

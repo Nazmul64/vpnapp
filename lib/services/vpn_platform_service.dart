@@ -163,4 +163,15 @@ class VpnPlatformService {
 
     return raw;
   }
+
+  /// Returns a unique, stable per-device HWID derived from Android ANDROID_ID
+  static Future<String> getDeviceHwid() async {
+    try {
+      final res = await _channel.invokeMethod<String>('getDeviceHwid');
+      if (res != null && res.trim().isNotEmpty) {
+        return res.trim();
+      }
+    } catch (_) {}
+    return '';
+  }
 }
