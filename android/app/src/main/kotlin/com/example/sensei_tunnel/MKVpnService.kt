@@ -26,6 +26,7 @@ import java.security.cert.X509Certificate
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
@@ -724,6 +725,13 @@ zjDO12LzvDRMNTQOJPI5IFR/Tet2UQs=
             val sslSock = ctx.socketFactory.createSocket(rawSocket, sni, port, true) as SSLSocket
             sslSock.use {
                 it.soTimeout = timeoutMs
+                if (sni.isNotBlank() && !Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(sni)) {
+                    try {
+                        val params = it.sslParameters
+                        params.serverNames = listOf(SNIHostName(sni))
+                        it.sslParameters = params
+                    } catch (_: Exception) {}
+                }
                 it.startHandshake()
                 it.session != null && it.session.isValid
             }
