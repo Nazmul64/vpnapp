@@ -18,8 +18,9 @@ enum VpnState {
 class VpnProvider extends ChangeNotifier {
   VpnState _state = VpnState.disconnected;
   
-  // Exact initial time matching the user's screenshot: 00h:08m:42s
-  Duration _timeLeft = const Duration(hours: 0, minutes: 8, seconds: 42);
+  // Default free session time: 26 minutes (00h:26m:00s)
+  static const Duration defaultFreeDuration = Duration(minutes: 26);
+  Duration _timeLeft = defaultFreeDuration;
   
   // 0 KB/s when disconnected as in screenshot
   double _uploadMb = 0.0;
@@ -72,22 +73,17 @@ class VpnProvider extends ChangeNotifier {
         VpnApiService.deviceHwid = uniqueHwid;
       }
       final res = await VpnApiService.initApp();
-      if (res != null && res['remaining_seconds'] != null) {
-        final sec = res['remaining_seconds'];
-        final totalSec = sec is int ? sec : int.tryParse(sec.toString());
-        if (totalSec != null && totalSec > 0) {
-          _timeLeft = Duration(seconds: totalSec);
-          _logs.insert(
-            0,
-            LogEntry(
-              timestamp: DateTime.now(),
-              tag: 'ACCOUNT',
-              message: 'Server User Profile Active: $formattedTimeLeft remaining',
-              level: LogLevel.info,
-            ),
-          );
-          notifyListeners();
-        }
+      if (res != null && res['success'] == true) {
+        _logs.insert(
+          0,
+          LogEntry(
+            timestamp: DateTime.now(),
+            tag: 'ACCOUNT',
+            message: 'Session active: $formattedTimeLeft remaining (tap ADD 5HRS to extend)',
+            level: LogLevel.info,
+          ),
+        );
+        notifyListeners();
       }
     } catch (_) {}
   }
@@ -299,7 +295,7 @@ class VpnProvider extends ChangeNotifier {
 
   void clearAppData() {
     _logs.clear();
-    _timeLeft = const Duration(hours: 0, minutes: 19, seconds: 16);
+    _timeLeft = defaultFreeDuration;
     _uploadMb = 0.0;
     _downloadMb = 0.0;
     _uploadSpeedKb = 0.0;
@@ -318,12 +314,16 @@ class VpnProvider extends ChangeNotifier {
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (_state == VpnState.connected) {
         _connectedSeconds++;
-        if (_timeLeft.inSeconds > 0) {
+        if (_timeLeft.inSeconds > 1) {
           _timeLeft = _timeLeft - const Duration(seconds: 1);
           _pushLiveNotification();
           notifyListeners();
         } else {
-          disconnect();
+          _timeLeft = Duration.zero;
+          notifyListeners();
+          disconnect(
+            reason: 'Session time expired (00h:00m:00s) — disconnected automatically. Tap ADD 5HRS to extend.',
+          );
         }
       }
     });
@@ -367,15 +367,7 @@ class VpnProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final res = await VpnApiService.addRewardAdTime();
-      if (res != null && res['remaining_seconds'] != null) {
-        final sec = res['remaining_seconds'];
-        final totalSec = sec is int ? sec : int.tryParse(sec.toString());
-        if (totalSec != null && totalSec > 0) {
-          _timeLeft = Duration(seconds: totalSec);
-          notifyListeners();
-        }
-      }
+      await VpnApiService.addRewardAdTime();
     } catch (_) {}
 
     _logs.insert(
@@ -383,7 +375,7 @@ class VpnProvider extends ChangeNotifier {
       LogEntry(
         timestamp: DateTime.now(),
         tag: 'REWARD',
-        message: '+5 Hours voucher applied! New time: $formattedTimeLeft (Synced with server database)',
+        message: '+5 Hours added! New time: $formattedTimeLeft',
         level: LogLevel.success,
       ),
     );
@@ -485,6 +477,20 @@ class VpnProvider extends ChangeNotifier {
 
   Future<void> connect() async {
     if (_state == VpnState.connected || _state == VpnState.connecting) return;
+
+    if (_timeLeft.inSeconds <= 0) {
+      _logs.insert(
+        0,
+        LogEntry(
+          timestamp: DateTime.now(),
+          tag: 'TIME',
+          message: 'Session time expired (00h:00m:00s). Tap ADD 5HRS to add more VPN time.',
+          level: LogLevel.warning,
+        ),
+      );
+      notifyListeners();
+      return;
+    }
 
     _state = VpnState.connecting;
     notifyListeners();
@@ -680,7 +686,7 @@ class VpnProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> disconnect() async {
+  Future<void> disconnect({String? reason}) async {
     _state = VpnState.disconnected;
     _connectedSeconds = 0;
     _uploadSpeedKb = 0.0;
@@ -694,7 +700,7 @@ class VpnProvider extends ChangeNotifier {
       LogEntry(
         timestamp: DateTime.now(),
         tag: 'TUNNEL',
-        message: 'VPN Tunnel Disconnected by user',
+        message: reason ?? 'VPN Tunnel Disconnected by user',
         level: LogLevel.warning,
       ),
     );

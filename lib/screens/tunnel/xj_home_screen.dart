@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 import '../../providers/vpn_provider.dart';
 import '../../providers/config_provider.dart';
 import '../../services/vpn_ad_service.dart';
-import '../../services/vpn_api_service.dart';
 import '../../widgets/common/country_flag_widget.dart';
 import '../../widgets/common/operator_logo_widget.dart';
 import '../../widgets/modals/custom_setup_dialog.dart';
@@ -545,8 +544,7 @@ class _MkMainScreenState extends State<MkMainScreen> {
                     VpnAdService.showRewardedAd(
                       context,
                       onReward: (bonusMinutes) async {
-                        vpnProvider.addFiveHours();
-                        await VpnApiService.addAdTime(minutes: bonusMinutes);
+                        await vpnProvider.addFiveHours();
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
@@ -587,6 +585,15 @@ class _MkMainScreenState extends State<MkMainScreen> {
           GestureDetector(
             onTap: () async {
               if (!vpnProvider.isConnected && !vpnProvider.isConnecting) {
+                if (vpnProvider.timeLeft.inSeconds <= 0) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('⏰ Time finished! Tap ADD 5HRS to add more VPN time.'),
+                      backgroundColor: Color(0xFFD32F2F),
+                    ),
+                  );
+                  return;
+                }
                 final delaySeconds = VpnAdService.getStartButtonAdDelaySeconds(context);
                 // 1. Wait for VPN tunnel to connect first
                 await vpnProvider.toggleConnection();
